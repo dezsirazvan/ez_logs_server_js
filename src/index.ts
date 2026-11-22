@@ -70,6 +70,16 @@ function supabaseOrigin(): string | undefined {
   }
 }
 
+// Only a plain options object can be copied with its headers changed: a Request passed as init
+// (`fetch(url, request)`, how an Edge Function forwards one) keeps its method and body only as
+// itself, so such a call is passed on untouched (no click id, never a changed call).
+function plainInit(init: unknown): init is RequestInit | undefined {
+  if (init == null) return true;
+  if (typeof init !== "object") return false;
+  const proto = Object.getPrototypeOf(init);
+  return proto === Object.prototype || proto === null;
+}
+
 function urlOf(input: RequestInfo | URL): string {
   return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 }
@@ -90,7 +100,7 @@ export function stampSupabaseCalls(): void {
       let args: [RequestInfo | URL, RequestInit | undefined] = [input, init];
       try {
         const id = currentClickId();
-        if (id && new URL(urlOf(input)).origin === origin) {
+        if (id && plainInit(init) && new URL(urlOf(input)).origin === origin) {
           const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
           if (!headers.has(HEADER)) {
             headers.set(HEADER, id);
@@ -151,7 +161,7 @@ export function ezlogsFetch(base?: Fetch): Fetch {
     let args: [RequestInfo | URL, RequestInit | undefined] = [input, init];
     try {
       const id = currentClickId();
-      if (id) {
+      if (id && plainInit(init)) {
         const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
         if (!headers.has(HEADER)) {
           headers.set(HEADER, id);
@@ -190,15 +200,28 @@ export function withEzlogs<A extends unknown[]>(
 // The answer marked `x-ezlogs: 1` with the click id its work used, readable by the browser when the
 // function answers CORS (only then: it already allows that origin). The function's CORS rules for
 // what the browser may send are never changed: the browser sends it nothing new.
-function marked(response: Response, id: string | undefined): Response {
-  const headers = new Headers(response.headers);
+function mark(headers: Headers, id: string | undefined): void {
   headers.set("x-ezlogs", "1");
   if (id) headers.set("x-ezlogs-correlation", id);
   const exposed = headers.get("access-control-expose-headers") ?? "";
   if (headers.has("access-control-allow-origin") && !/(^|,)\s*x-ezlogs-correlation\s*(,|$)/i.test(exposed)) {
     headers.set("access-control-expose-headers", exposed ? `${exposed}, x-ezlogs, x-ezlogs-correlation` : "x-ezlogs, x-ezlogs-correlation");
   }
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+// The function's own Response, marked in place: its body, length and runtime details stay as they
+// are. A bodyless one is rebuilt instead (an app may return one shared 204 to every request: marking
+// it in place would give one request another's click id), as is one whose headers can't change.
+function marked(response: Response, id: string | undefined): Response {
+  try {
+    if (response.body === null) throw new Error("bodyless: rebuilt per request");
+    mark(response.headers, id);
+    return response;
+  } catch {
+    const headers = new Headers(response.headers);
+    mark(headers, id);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
 }
 
 function newClickId(now: number): string {

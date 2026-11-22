@@ -9,5 +9,8 @@ export default defineConfig({
   external: ["node:async_hooks", "@tanstack/react-start", "@tanstack/react-start/server"],
   sourcemap: false,
   clean: true,
+  // Keep "node:async_hooks": Cloudflare Workers with only nodejs_als, or an older nodejs_compat date,
+  // resolve only the node: form.
+  removeNodeProtocol: false,
   treeshake: true,
 });

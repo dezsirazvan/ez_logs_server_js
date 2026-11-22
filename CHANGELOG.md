@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.1
+
+- Security: the README's new `src/start.ts` kept no CSRF protection. TanStack Start adds its own CSRF
+  middleware for server functions only while an app has no start instance, so creating one as shown
+  dropped it. The example now adds `createCsrfMiddleware` (TanStack's own default), and says never to
+  remove an existing one. An app that followed 0.1.x / 0.2.0's example: add it to src/start.ts.
+- `fetch(url, request)` (a Request passed as the options, how an Edge Function forwards one) kept only
+  its headers through the stamping and went out as a GET with no body. Only a plain options object is
+  stamped now; any other call goes out exactly as the app made it.
+- An Edge Function's own Response is marked in place (its body and length untouched); a bodyless one
+  (possibly shared by every request) and one whose headers can't change are rebuilt per request.
+- The build keeps `node:async_hooks` (some Cloudflare Workers settings resolve only that form).
+
 ## 0.2.0
 
 - No Supabase client needs editing any more. Inside a request, a call to the project's own Supabase

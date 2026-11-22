@@ -110,6 +110,27 @@ describe("stamping the project's own Supabase calls (no client edit needed)", ()
     expect(seenRejections.map((e) => (e as Error).message)).toEqual(["boom"]);
   });
 
+  it("passes a Request given as the options through untouched: method and body kept", async () => {
+    const { runWithClick } = await import("../src/index");
+    const id = click();
+    let got: { method: string; body: string; header: string | null } | undefined;
+    const base = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const r = new Request(input as RequestInfo, init);
+      got = { method: r.method, body: await r.text(), header: r.headers.get("x-correlation-id") };
+      return base(input, init);
+    }) as typeof fetch;
+    delete (globalThis as Record<symbol, unknown>)[PATCHED];
+    vi.resetModules();
+    const fresh = await import("../src/index");
+    const forwarded = new Request("https://app.example.com/x", { method: "POST", body: '{"title":"x"}' });
+    await fresh.runWithClick(req(id), async () => {
+      await fetch("https://abc.supabase.co/rest/v1/tasks", forwarded as unknown as RequestInit);
+    });
+    expect(got).toEqual({ method: "POST", body: '{"title":"x"}', header: null });
+    expect(runWithClick).toBeTypeOf("function");
+  });
+
   it("does nothing without SUPABASE_URL, and never breaks a call", async () => {
     delete process.env.SUPABASE_URL;
     const before = globalThis.fetch;

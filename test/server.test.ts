@@ -111,4 +111,25 @@ describe("@ezlogs/server", () => {
       await expect(handler(req())).rejects.toThrow("the function's own error");
     });
   });
+
+  it("marks an Edge Function's own Response in place, and rebuilds only one whose headers are fixed", async () => {
+    const own = new Response("hello", { headers: { "content-type": "text/plain", "content-length": "5" } });
+    const sameOne = await withEzlogs(async () => own)(req());
+    expect(sameOne).toBe(own); // the same object: body and length untouched
+    expect(sameOne.headers.get("x-ezlogs")).toBe("1");
+
+    // One shared bodyless Response (a cached 204) is copied per request: never another request's id.
+    const shared = new Response(null, { status: 204 });
+    const a = await withEzlogs(async () => shared)(req({ "x-correlation-id": `ezl_${Date.now()}_0a1b2c3d` }));
+    const b = await withEzlogs(async () => shared)(req({ "x-correlation-id": `ezl_${Date.now()}_0e0e0e0e` }));
+    expect(a).not.toBe(shared);
+    expect(a.headers.get("x-ezlogs-correlation")).not.toBe(b.headers.get("x-ezlogs-correlation"));
+    expect(shared.headers.get("x-ezlogs")).toBeNull();
+
+    const fixed = Response.redirect("https://app.example.com/next", 302);
+    const marked = await withEzlogs(async () => fixed)(req());
+    expect(marked.status).toBe(302);
+    expect(marked.headers.get("location")).toBe("https://app.example.com/next");
+    expect(marked.headers.get("x-ezlogs")).toBe("1");
+  });
 });

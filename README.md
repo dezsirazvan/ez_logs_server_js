@@ -35,17 +35,28 @@ npm install @ezlogs/server
 
 ### TanStack Start
 
+Put `ezlogsMiddleware` first in `src/start.ts`'s `requestMiddleware` and keep everything else there.
+If the app has no `src/start.ts` yet, create it exactly like this. TanStack Start protects server
+functions against cross-site requests (CSRF) only while there is no start instance, so a new one
+must keep that protection:
+
 ```ts
 // src/start.ts
-import { createStart } from "@tanstack/react-start";
+import { createCsrfMiddleware, createStart } from "@tanstack/react-start";
 import { ezlogsMiddleware } from "@ezlogs/server/tanstack";
 
 export const startInstance = createStart(() => ({
-  requestMiddleware: [ezlogsMiddleware /* , ...your other request middleware */],
+  requestMiddleware: [
+    ezlogsMiddleware,
+    createCsrfMiddleware({ filter: (ctx) => ctx.handlerType === "serverFn" }),
+  ],
 }));
 ```
 
-That's all: the server's Supabase clients stay as they are.
+If `src/start.ts` exists but has no CSRF middleware (an app that followed 0.1.x / 0.2.0's example),
+add `createCsrfMiddleware({ filter: (ctx) => ctx.handlerType === "serverFn" })` after `ezlogsMiddleware`.
+Never remove a CSRF middleware the file already has. That's all: the server's Supabase clients stay
+as they are.
 
 ### Supabase Edge Functions
 

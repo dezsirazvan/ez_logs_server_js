@@ -1,10 +1,12 @@
 /**
  * TanStack Start (Lovable's template): one request middleware for every server function.
  *
- *   // src/start.ts
- *   import { createStart } from "@tanstack/react-start";
+ *   // src/start.ts (a new file keeps TanStack's default CSRF protection for server functions)
+ *   import { createCsrfMiddleware, createStart } from "@tanstack/react-start";
  *   import { ezlogsMiddleware } from "@ezlogs/server/tanstack";
- *   export const startInstance = createStart(() => ({ requestMiddleware: [ezlogsMiddleware, ...] }));
+ *   export const startInstance = createStart(() => ({
+ *     requestMiddleware: [ezlogsMiddleware, createCsrfMiddleware({ filter: (ctx) => ctx.handlerType === "serverFn" })],
+ *   }));
  *
  * A call to a server function (`/_serverFn/…`) runs as part of the click that made it, and answers
  * with `x-ezlogs: 1`. Any other request (pages, server routes) passes through untouched.
