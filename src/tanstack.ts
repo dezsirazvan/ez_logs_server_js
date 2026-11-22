@@ -1,0 +1,44 @@
+/**
+ * TanStack Start (Lovable's template): one request middleware for every server function.
+ *
+ *   // src/start.ts
+ *   import { createStart } from "@tanstack/react-start";
+ *   import { ezlogsMiddleware } from "@ezlogs/server/tanstack";
+ *   export const startInstance = createStart(() => ({ requestMiddleware: [ezlogsMiddleware, ...] }));
+ *
+ * A call to a server function (`/_serverFn/…`) runs as part of the click that made it, and answers
+ * with `x-ezlogs: 1`. Any other request (pages, server routes) passes through untouched.
+ */
+import { createMiddleware } from "@tanstack/react-start";
+import { setResponseHeader } from "@tanstack/react-start/server";
+import { currentClickId, runWithClick } from "./index.js";
+
+const SERVER_FUNCTION = /^\/_serverFn\//;
+
+export const ezlogsMiddleware = createMiddleware().server(({ request, next }) => {
+  let serverFunction = false;
+  try {
+    serverFunction = SERVER_FUNCTION.test(new URL(request.url).pathname);
+  } catch {
+    serverFunction = false;
+  }
+  if (!serverFunction) return next();
+  return runWithClick(request, async () => {
+    const id = currentClickId();
+    try {
+      setResponseHeader("x-ezlogs", "1");
+      if (id) setResponseHeader("x-ezlogs-correlation", id);
+    } catch {
+      // no response to mark: the browser just won't name the person for this call
+    }
+    const result = (await next()) as { response?: Response } | undefined;
+    // Also on the response itself, whichever way this TanStack version builds it.
+    try {
+      result?.response?.headers.set("x-ezlogs", "1");
+      if (id) result?.response?.headers.set("x-ezlogs-correlation", id);
+    } catch {
+      // an immutable response: the headers set above still apply
+    }
+    return result;
+  });
+});

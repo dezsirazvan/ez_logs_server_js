@@ -1,0 +1,45 @@
+{
+  "name": "@ezlogs/server",
+  "version": "0.1.0",
+  "description": "Joins what your app's server code does to the click that asked for it, in EZLogs. Sends nothing, never changes your code's results.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+      "require": { "types": "./dist/index.d.cts", "default": "./dist/index.cjs" }
+    },
+    "./tanstack": {
+      "import": { "types": "./dist/tanstack.d.ts", "default": "./dist/tanstack.js" },
+      "require": { "types": "./dist/tanstack.d.cts", "default": "./dist/tanstack.cjs" }
+    }
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "pack:dry": "npm pack --dry-run",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "peerDependencies": {
+    "@tanstack/react-start": ">=1.169.0"
+  },
+  "peerDependenciesMeta": {
+    "@tanstack/react-start": { "optional": true }
+  },
+  "devDependencies": {
+    "@types/node": "20.19.40",
+    "tsup": "8.5.1",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  },
+  "keywords": ["ezlogs", "supabase", "lovable", "tanstack-start", "edge-functions", "activity-log", "audit-log"],
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/dezsirazvan/ez_logs_server_js.git" },
+  "homepage": "https://ezlogs.io",
+  "sideEffects": false,
+  "publishConfig": { "access": "public" }
+}
