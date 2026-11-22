@@ -6,8 +6,12 @@
  * Edge Function):
  * - reads the click's id that @ezlogs/browser put on the request (`x-correlation-id`, EZLogs' own
  *   format only, at most an hour old), or starts one for the request;
- * - adds it to the calls your server makes to your Supabase project through a client created with
- *   `global: { fetch: ezlogsFetch() }`, so the database rows that request writes join that click;
+ * - adds it to the calls your server makes to your own Supabase project (SUPABASE_URL), so the
+ *   database rows that request writes join that click. No client needs changing: Lovable generates
+ *   and rewrites its Supabase client files, so the request's work is stamped where every
+ *   supabase-js client sends from (the global fetch, which supabase-js looks up on each call), and
+ *   only for that one origin, only inside a request. A client of another URL can still pass
+ *   `global: { fetch: ezlogsFetch() }`;
  * - answers with `x-ezlogs: 1` and the id it used (`x-ezlogs-correlation`), so the browser module
  *   can say which click that work belongs to without sending any header the server might refuse.
  *
@@ -27,7 +31,7 @@ const STORE = Symbol.for("ezlogs.server.store");
 // calls are no longer that request's, and get no click id.
 const REQUEST_MAX_MS = 5 * 60 * 1000;
 
-type Store = { id: string; started: number };
+type Store = { id: string; started: number; ended?: boolean };
 type Fetch = typeof fetch;
 
 // One store per process, even if two copies of this module are bundled.
@@ -49,18 +53,90 @@ export function clickIdOf(headers: Headers | undefined, now = Date.now()): strin
 /** The current request's click id, if code runs inside one (and the request is recent). */
 export function currentClickId(): string | undefined {
   const store = storage.getStore();
-  return store && Date.now() - store.started <= REQUEST_MAX_MS ? store.id : undefined;
+  return store && !store.ended && Date.now() - store.started <= REQUEST_MAX_MS ? store.id : undefined;
 }
 
-/** Runs `fn` as part of the request's click: the Supabase calls it makes through ezlogsFetch carry it. */
+const PATCHED = Symbol.for("ezlogs.server.fetch");
+
+// The project's own Supabase: the URL Lovable Cloud and Supabase Edge Functions give the server.
+function supabaseOrigin(): string | undefined {
+  try {
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+    const deno = (globalThis as { Deno?: { env?: { get(k: string): string | undefined } } }).Deno?.env;
+    const url = env.SUPABASE_URL || deno?.get("SUPABASE_URL");
+    return url ? new URL(url).origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function urlOf(input: RequestInfo | URL): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+}
+
+/**
+ * Once per process: inside a request, a call to the project's own Supabase carries the click's id
+ * (unless it already has one). Every other call, and every call outside a request, is passed on
+ * untouched; if anything in here fails, the call goes out exactly as the app made it.
+ */
+export function stampSupabaseCalls(): void {
+  try {
+    const glob = globalThis as unknown as { [PATCHED]?: boolean; fetch?: Fetch };
+    if (glob[PATCHED] || typeof glob.fetch !== "function") return;
+    const origin = supabaseOrigin();
+    if (!origin) return;
+    const original = glob.fetch;
+    const stamped = function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+      let args: [RequestInfo | URL, RequestInit | undefined] = [input, init];
+      try {
+        const id = currentClickId();
+        if (id && new URL(urlOf(input)).origin === origin) {
+          const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+          if (!headers.has(HEADER)) {
+            headers.set(HEADER, id);
+            args = [input, { ...init, headers }];
+          }
+        }
+      } catch {
+        args = [input, init]; // passed on as the app made it
+      }
+      // Called exactly once, outside the try: a fetch below that throws is never retried by us.
+      return Reflect.apply(original, globalThis, args);
+    } as Fetch;
+    glob.fetch = stamped;
+    glob[PATCHED] = true;
+  } catch {
+    // no stamping: the app's calls are exactly as without this package
+  }
+}
+
+/** Runs `fn` as part of the request's click: the Supabase calls it makes carry it. */
 export function runWithClick<T>(request: Request, fn: () => T): T {
+  stampSupabaseCalls();
   let id: string;
   try {
     id = clickIdOf(request.headers);
   } catch {
     return fn();
   }
-  return storage.run({ id, started: Date.now() }, fn);
+  // The click ends with the request: a timer or interval it started (a client's token refresh)
+  // gets no id after that, never a wrong one.
+  const store: Store = { id, started: Date.now() };
+  let result: T;
+  try {
+    result = storage.run(store, fn);
+  } catch (error) {
+    store.ended = true;
+    throw error;
+  }
+  // Only a real Promise is followed (finally settles exactly as it does, an unhandled rejection
+  // included). Any other value is left alone: a lazy thenable (a query builder) runs on `.then`, so
+  // touching it would run it twice; its click then simply stays open to the 5-minute guard.
+  if (result instanceof Promise) {
+    return result.finally(() => { store.ended = true; }) as T;
+  }
+  if (!(result && typeof (result as { then?: unknown }).then === "function")) store.ended = true;
+  return result;
 }
 
 /**

@@ -13,16 +13,19 @@ Per request to your server code:
 
 - it reads the click's id that @ezlogs/browser put on the request (`x-correlation-id`, EZLogs' own
   format only, at most an hour old), or starts one for the request;
-- it adds that id to the calls your server makes to your Supabase project, through a client created
-  with `global: { fetch: ezlogsFetch() }`, so the rows that request writes join the click;
+- it adds that id to the calls your server makes to your own Supabase project (the `SUPABASE_URL` your
+  server has), so the rows that request writes join the click. No Supabase client needs changing:
+  Lovable generates and rewrites its client files, so the id goes on where every supabase-js client
+  sends from (the global fetch), only for that one address and only during a request;
 - it answers with `x-ezlogs: 1` and the id its work used (`x-ezlogs-correlation`), so the browser
   module can say which click that work belongs to. An Edge Function is never sent a new header (its
   CORS could refuse it): it starts its own id, and its answer carries it.
 
 It sends nothing to EZLogs, reads no request body, keeps nothing, and never changes what your code
 receives or returns, apart from those two response headers (exposed to the browser only when your
-function already answers CORS). If anything in it fails, your code runs as without it. A timer or
-queue started inside a request stops carrying its id 5 minutes after the request began.
+function already answers CORS), and that one request header on calls to your own Supabase. If
+anything in it fails, your code runs as without it. A timer or
+queue started inside a request carries its id only until the request ends, never after.
 
 ## Install
 
@@ -42,30 +45,20 @@ export const startInstance = createStart(() => ({
 }));
 ```
 
-Then give every Supabase client created on the server the fetch:
-
-```ts
-import { createClient } from "@supabase/supabase-js";
-import { ezlogsFetch } from "@ezlogs/server";
-
-export const supabaseAdmin = createClient(url, serviceRoleKey, {
-  global: { fetch: ezlogsFetch() }, // or ezlogsFetch(theFetchYouAlreadyPass)
-});
-```
+That's all: the server's Supabase clients stay as they are.
 
 ### Supabase Edge Functions
 
 ```ts
-import { withEzlogs, ezlogsFetch } from "npm:@ezlogs/server@0.1";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { withEzlogs } from "npm:@ezlogs/server@0.2";
 
 Deno.serve(withEzlogs(async (req) => {
-  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
-    global: { fetch: ezlogsFetch() },
-  });
   // ...your function, unchanged
 }));
 ```
+
+A Supabase client of another project than `SUPABASE_URL` (rare) can still pass
+`global: { fetch: ezlogsFetch() }` (`import { ezlogsFetch } from "@ezlogs/server"`).
 
 Only calls that can change data are reported by the browser (POST, PUT, PATCH, DELETE): a server
 function left on TanStack's default GET that writes keeps reading as "App server"; give a function

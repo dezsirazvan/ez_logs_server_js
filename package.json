@@ -1,6 +1,6 @@
 {
   "name": "@ezlogs/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Joins what your app's server code does to the click that asked for it, in EZLogs. Sends nothing, never changes your code's results.",
   "type": "module",
   "exports": {
