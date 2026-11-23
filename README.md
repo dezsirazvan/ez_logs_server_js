@@ -61,7 +61,7 @@ as they are.
 ### Supabase Edge Functions
 
 ```ts
-import { withEzlogs } from "npm:@ezlogs/server@0.2";
+import { withEzlogs } from "npm:@ezlogs/server@^0.2.1";
 
 Deno.serve(withEzlogs(async (req) => {
   // ...your function, unchanged
