@@ -15,12 +15,16 @@
  * - answers with `x-ezlogs: 1` and the id it used (`x-ezlogs-correlation`), so the browser module
  *   can say which click that work belongs to without sending any header the server might refuse.
  *
- * What it never does: it sends nothing to EZLogs, reads no body, keeps nothing, and never changes
+ * With the app's server key (EZLOGS_SERVER_KEY) it also reports its outside calls and, for a request no
+ * browser made, its own step (report.ts); without the key it sends nothing.
+ *
+ * What it never does: it reads no body, keeps nothing, and never changes
  * what your code receives or returns, apart from that one response header (and, for an Edge
  * Function, the same two headers exposed to the browser). If anything in it fails, your code runs
  * exactly as without it.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { afterResponse, type Call, type Ending, env, eventsFor, fromBrowser, functionName, leftOut, noteCall, send, serverKey, serverUrl } from "./report.js";
 
 const HEADER = "x-correlation-id";
 const CLICK = /^ezl_(\d{13})_[0-9a-f]{8}$/;
@@ -31,7 +35,7 @@ const STORE = Symbol.for("ezlogs.server.store");
 // calls are no longer that request's, and get no click id.
 const REQUEST_MAX_MS = 5 * 60 * 1000;
 
-type Store = { id: string; started: number; ended?: boolean };
+export type Store = { id: string; started: number; ended?: boolean; fromBrowser?: boolean; calls: Call[] };
 type Fetch = typeof fetch;
 
 // One store per process, even if two copies of this module are bundled.
@@ -40,31 +44,44 @@ const storage: AsyncLocalStorage<Store> = (g[STORE] ??= new AsyncLocalStorage<St
 
 /** The click's id for a request: the browser's, when it is EZLogs' own and fresh; else a new one. */
 export function clickIdOf(headers: Headers | undefined, now = Date.now()): string {
+  return sentClickId(headers, now) ?? newClickId(now);
+}
+
+// The click id the browser module sent, when it is EZLogs' own and fresh.
+function sentClickId(headers: Headers | undefined, now = Date.now()): string | undefined {
   try {
     const sent = headers?.get(HEADER)?.trim() ?? "";
     const at = Number(CLICK.exec(sent)?.[1]);
     if (at && at > now - MAX_AGE_MS && at < now + MAX_AHEAD_MS) return sent;
   } catch {
-    // a new id below
+    // none
   }
-  return newClickId(now);
+  return undefined;
 }
 
 /** The current request's click id, if code runs inside one (and the request is recent). */
 export function currentClickId(): string | undefined {
-  const store = storage.getStore();
-  return store && !store.ended && Date.now() - store.started <= REQUEST_MAX_MS ? store.id : undefined;
+  return liveStore()?.id;
 }
 
-const PATCHED = Symbol.for("ezlogs.server.fetch");
+function liveStore(): Store | undefined {
+  const store = storage.getStore();
+  return store && !store.ended && Date.now() - store.started <= REQUEST_MAX_MS ? store : undefined;
+}
+
+// 0.3's own flag: a 0.2.x copy loaded first (its flag was "ezlogs.server.fetch") never stops this one
+// from noting calls; both only add the click id when it is missing, so it is never added twice.
+const PATCHED = Symbol.for("ezlogs.server.fetch.v3");
 
 // The project's own Supabase: the URL Lovable Cloud and Supabase Edge Functions give the server.
+// Looked up on each call until found (a Worker's environment may not be there when this file loads).
+let knownOrigin: string | undefined;
 function supabaseOrigin(): string | undefined {
+  if (knownOrigin) return knownOrigin;
   try {
-    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
-    const deno = (globalThis as { Deno?: { env?: { get(k: string): string | undefined } } }).Deno?.env;
-    const url = env.SUPABASE_URL || deno?.get("SUPABASE_URL");
-    return url ? new URL(url).origin : undefined;
+    const url = env("SUPABASE_URL");
+    knownOrigin = url ? new URL(url).origin : undefined;
+    return knownOrigin;
   } catch {
     return undefined;
   }
@@ -85,33 +102,68 @@ function urlOf(input: RequestInfo | URL): string {
 }
 
 /**
- * Once per process: inside a request, a call to the project's own Supabase carries the click's id
- * (unless it already has one). Every other call, and every call outside a request, is passed on
+ * Once per process, when this file is imported (an SDK keeps the fetch it finds when it is built or
+ * imported, so this module goes first): inside a request, a call to the project's own Supabase carries
+ * the click's id (unless it already has one), and a call to any other service is noted for the report
+ * (only when the app set its server key; see report.ts). Every call outside a request is passed on
  * untouched; if anything in here fails, the call goes out exactly as the app made it.
  */
 export function stampSupabaseCalls(): void {
   try {
     const glob = globalThis as unknown as { [PATCHED]?: boolean; fetch?: Fetch };
     if (glob[PATCHED] || typeof glob.fetch !== "function") return;
-    const origin = supabaseOrigin();
-    if (!origin) return;
     const original = glob.fetch;
+    (globalThis as { [ORIGINAL]?: Fetch })[ORIGINAL] = original;
     const stamped = function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
       let args: [RequestInfo | URL, RequestInit | undefined] = [input, init];
+      let noted: Call | undefined;
+      let store: Store | undefined;
       try {
-        const id = currentClickId();
-        if (id && plainInit(init) && new URL(urlOf(input)).origin === origin) {
-          const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-          if (!headers.has(HEADER)) {
-            headers.set(HEADER, id);
-            args = [input, { ...init, headers }];
+        store = liveStore();
+        if (store) {
+          const url = new URL(urlOf(input));
+          if (url.origin === supabaseOrigin()) {
+            const headers = plainInit(init) ? new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)) : undefined;
+            if (headers && !headers.has(HEADER)) {
+              headers.set(HEADER, store.id);
+              args = [input, { ...init, headers }];
+            }
+          } else if (reportingOn() && (url.protocol === "https:" || url.protocol === "http:") && url.origin !== serverUrl()) {
+            const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+            if (!leftOut(method, url)) noted = { url: url.href, method, status: 0, started: Date.now(), ms: 0 };
           }
         }
       } catch {
         args = [input, init]; // passed on as the app made it
+        noted = undefined;
       }
       // Called exactly once, outside the try: a fetch below that throws is never retried by us.
-      return Reflect.apply(original, globalThis, args);
+      const result: Promise<Response> = Reflect.apply(original, globalThis, args);
+      if (!noted || !store) return result;
+      const call = noted;
+      const calls = store.calls;
+      return result.then(
+        (response) => {
+          try {
+            call.status = response.status;
+            call.ms = Date.now() - call.started;
+            noteCall(calls, call);
+          } catch {
+            // not noted
+          }
+          return response;
+        },
+        (error: unknown) => {
+          try {
+            call.ms = Date.now() - call.started;
+            call.errorName = error instanceof Error ? error.name : undefined;
+            noteCall(calls, call);
+          } catch {
+            // not noted
+          }
+          throw error;
+        },
+      );
     } as Fetch;
     glob.fetch = stamped;
     glob[PATCHED] = true;
@@ -119,6 +171,17 @@ export function stampSupabaseCalls(): void {
     // no stamping: the app's calls are exactly as without this package
   }
 }
+
+// Calls are noted only when the app set its server key (nothing is ever sent without it). Looked up
+// until found: a Worker's environment may not be there when this file loads.
+let keySeen = false;
+function reportingOn(): boolean {
+  if (!keySeen) keySeen = serverKey() !== undefined;
+  return keySeen;
+}
+// The fetch before ours, shared by every copy of this module (reports go out through it, unrecorded).
+const ORIGINAL = Symbol.for("ezlogs.server.originalFetch");
+const originalFetch = (): Fetch | undefined => (globalThis as { [ORIGINAL]?: Fetch })[ORIGINAL];
 
 /** Runs `fn` as part of the request's click: the Supabase calls it makes carry it. */
 export function runWithClick<T>(request: Request, fn: () => T): T {
@@ -131,7 +194,12 @@ export function runWithClick<T>(request: Request, fn: () => T): T {
   }
   // The click ends with the request: a timer or interval it started (a client's token refresh)
   // gets no id after that, never a wrong one.
-  const store: Store = { id, started: Date.now() };
+  const store: Store = { id, started: Date.now(), fromBrowser: false, calls: [] };
+  try {
+    store.fromBrowser = fromBrowser(request);
+  } catch {
+    store.fromBrowser = true; // never a second step for what may be a browser's call
+  }
   let result: T;
   try {
     result = storage.run(store, fn);
@@ -185,10 +253,20 @@ export function withEzlogs<A extends unknown[]>(
 ): (request: Request, ...rest: A) => Promise<Response> {
   return async (request: Request, ...rest: A) => {
     let id: string | undefined;
-    const response = await runWithClick(request, () => {
-      id = currentClickId();
-      return handler(request, ...rest);
-    });
+    let store: Store | undefined;
+    const started = Date.now();
+    let response: Response;
+    try {
+      response = await runWithClick(request, () => {
+        store = liveStore();
+        id = store?.id;
+        return handler(request, ...rest);
+      });
+    } catch (error) {
+      report(request, store, started, { status: 500, error }, true);
+      throw error;
+    }
+    report(request, store, started, { status: response.status }, true);
     try {
       return marked(response, id);
     } catch {
@@ -224,8 +302,37 @@ function marked(response: Response, id: string | undefined): Response {
   }
 }
 
+/**
+ * After a request: its outside calls, and (an Edge Function's request no browser made) its own step,
+ * sent after the answer. Only with the server key; never throws.
+ */
+export function report(request: Request, store: Store | undefined, started: number, ending: Ending, ownStep: boolean): void {
+  try {
+    const key = serverKey();
+    const original = originalFetch();
+    if (!key || !store || !original) return;
+    const name = ownStep && !store.fromBrowser && request.method !== "OPTIONS" ? functionName(request) : undefined;
+    const events = eventsFor({
+      correlationId: store.id,
+      calls: store.calls.splice(0),
+      step: name ? { method: request.method.toUpperCase(), name, started, ending } : undefined,
+    });
+    if (events.length > 0) afterResponse(request, send(original, key, events));
+  } catch {
+    // nothing sent
+  }
+}
+
+/** The current request's store (the TanStack middleware reports with it). */
+export function currentRequestStore(): Store | undefined {
+  return liveStore();
+}
+
 function newClickId(now: number): string {
   const bytes = new Uint8Array(4);
   globalThis.crypto.getRandomValues(bytes);
   return `ezl_${now}_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
+
+// Installed when this file is imported: SDKs built or imported after it are seen (see stampSupabaseCalls).
+stampSupabaseCalls();

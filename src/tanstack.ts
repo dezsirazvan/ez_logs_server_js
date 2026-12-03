@@ -13,7 +13,7 @@
  */
 import { createMiddleware } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
-import { currentClickId, runWithClick } from "./index.js";
+import { currentClickId, currentRequestStore, report, runWithClick } from "./index.js";
 
 const SERVER_FUNCTION = /^\/_serverFn\//;
 
@@ -25,15 +25,25 @@ export const ezlogsMiddleware = createMiddleware().server(({ request, next }) =>
     serverFunction = false;
   }
   if (!serverFunction) return next();
+  const started = Date.now();
   return runWithClick(request, async () => {
     const id = currentClickId();
+    const store = currentRequestStore();
     try {
       setResponseHeader("x-ezlogs", "1");
       if (id) setResponseHeader("x-ezlogs-correlation", id);
     } catch {
       // no response to mark: the browser just won't name the person for this call
     }
-    const result = (await next()) as { response?: Response } | undefined;
+    let result: { response?: Response } | undefined;
+    try {
+      result = (await next()) as { response?: Response } | undefined;
+    } catch (error) {
+      report(request, store, started, { status: 500, error }, false);
+      throw error;
+    }
+    // Its outside calls only: a server function is called by the browser, which reports the step.
+    report(request, store, started, { status: result?.response?.status ?? 200 }, false);
     // Also on the response itself, whichever way this TanStack version builds it.
     try {
       result?.response?.headers.set("x-ezlogs", "1");

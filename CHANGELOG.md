@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0
+
+- With the app's server key (`EZLOGS_SERVER_KEY`, the send-only `ezlsrv_` key on the app's Install tab),
+  the module reports what the server did, in the Next.js agent's wire format, to `/api/events`:
+  every call to another service (domain, method, path pattern, status, duration; never a body, a
+  header or a query string), and, for a request no browser made (a webhook, a schedule), the function's
+  own step with its status and its error's class and masked first line. Sent after the answer
+  (`waitUntil`), 2 s at most, never retried. Without the key nothing is sent, as before.
+- The fetch wrapper is installed when the module is imported, not on the first request: SDKs that keep
+  the fetch they find when built or imported (a Stripe client at the top of the file, OpenAI) are now
+  seen. Import `@ezlogs/server` first.
+- Never reported: telemetry exports (OpenTelemetry, Sentry, Datadog), the app's Upstash/KV store, its
+  own Supabase, EZLogs itself. A step's name comes only from an Edge Function's own URL, never one that
+  looks like an id or a token. Calls still running when the function answers are not reported.
+- `SUPABASE_URL` is looked up on each call until found (a Worker's environment can arrive after the
+  module loads).
+
 ## 0.2.1
 
 - Security: the README's new `src/start.ts` kept no CSRF protection. TanStack Start adds its own CSRF

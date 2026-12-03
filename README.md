@@ -21,8 +21,27 @@ Per request to your server code:
   module can say which click that work belongs to. An Edge Function is never sent a new header (its
   CORS could refuse it): it starts its own id, and its answer carries it.
 
-It sends nothing to EZLogs, reads no request body, keeps nothing, and never changes what your code
-receives or returns, apart from those two response headers (exposed to the browser only when your
+With the app's **server key** set (below), it also tells EZLogs what the server did, so an action can
+say why ("the call to stripe.com failed"):
+
+- each call your server code makes to another service (Stripe, Resend, OpenAI, …): the service's domain
+  (`stripe.com`), the method, the path as a pattern (`/v1/customers/:id/charges`: no ids, no names,
+  never a query string), the status, the time it took, and the error's class name when the call got
+  no answer. Never a body or a header. Calls to your own Supabase are never sent (your database
+  install already shows what changed);
+- for a request no browser made (a webhook, a scheduled call, another server): the function's own step,
+  its status and, if it throws or answers with an error, the error's class and its first line with
+  quoted values, emails, links, tokens and long numbers masked. A request a browser made is reported
+  by @ezlogs/browser instead: one call is never two steps.
+
+Calls still running when your function answers (work it hands to `waitUntil`, a streamed answer) are
+not reported: only calls that finished before the answer.
+
+It is sent once per request, after your function has answered (the platform's `waitUntil`), within 2
+seconds, never retried; if sending fails, nothing else happens. Without the server key it sends
+nothing at all.
+
+It reads no request body, keeps nothing, and never changes what your code receives or returns, apart from those two response headers (exposed to the browser only when your
 function already answers CORS), and that one request header on calls to your own Supabase. If
 anything in it fails, your code runs as without it. A timer or
 queue started inside a request carries its id only until the request ends, never after.
@@ -33,6 +52,13 @@ queue started inside a request carries its id only until the request ends, never
 npm install @ezlogs/server
 ```
 
+Import it **before** anything else in the file (an SDK such as OpenAI keeps the `fetch` it finds when
+it is imported, so calls made through an SDK imported earlier are not seen).
+
+Then set the app's server key (`ezlsrv_…`, on the app's Install tab in EZLogs) as a secret named
+`EZLOGS_SERVER_KEY`: in Supabase, Edge Functions → Secrets; in Lovable, the project's secrets. Never
+put it in code or git. It can only send to EZLogs, never read.
+
 ### TanStack Start
 
 Put `ezlogsMiddleware` first in `src/start.ts`'s `requestMiddleware` and keep everything else there.
@@ -42,8 +68,8 @@ must keep that protection:
 
 ```ts
 // src/start.ts
+import { ezlogsMiddleware } from "@ezlogs/server/tanstack"; // first import
 import { createCsrfMiddleware, createStart } from "@tanstack/react-start";
-import { ezlogsMiddleware } from "@ezlogs/server/tanstack";
 
 export const startInstance = createStart(() => ({
   requestMiddleware: [
@@ -61,7 +87,7 @@ as they are.
 ### Supabase Edge Functions
 
 ```ts
-import { withEzlogs } from "npm:@ezlogs/server@^0.2.1";
+import { withEzlogs } from "npm:@ezlogs/server@^0.3.0"; // first import
 
 Deno.serve(withEzlogs(async (req) => {
   // ...your function, unchanged

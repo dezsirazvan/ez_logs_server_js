@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A fresh module per test: the stamping is installed once per process (a flag on globalThis).
-const PATCHED = Symbol.for("ezlogs.server.fetch");
+const PATCHED = Symbol.for("ezlogs.server.fetch.v3");
 const click = () => `ezl_${Date.now()}_0a1b2c3d`;
 const req = (id: string) => new Request("https://app.example.com/_serverFn/abc", { method: "POST", headers: { "x-correlation-id": id } });
 
@@ -131,12 +131,10 @@ describe("stamping the project's own Supabase calls (no client edit needed)", ()
     expect(runWithClick).toBeTypeOf("function");
   });
 
-  it("does nothing without SUPABASE_URL, and never breaks a call", async () => {
+  it("changes no call without SUPABASE_URL, and never breaks a call", async () => {
     delete process.env.SUPABASE_URL;
-    const before = globalThis.fetch;
     const { runWithClick } = await import("../src/index");
     await runWithClick(req(click()), async () => { await fetch("https://abc.supabase.co/rest/v1/tasks"); });
-    expect(globalThis.fetch).toBe(before);
     expect(seen[0]!.header).toBeNull();
 
     process.env.SUPABASE_URL = "https://abc.supabase.co";
