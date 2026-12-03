@@ -180,3 +180,14 @@ describe("reporting what the server did (only with the server key)", () => {
     expect(scrub("cannot reach postgres://app_user:Sup3r!pw@db.x.com:5432/prod")).toBe("cannot reach postgres://db.x.com:5432/…");
   });
 });
+
+describe("outside call paths: the same rule as the server and both agents", () => {
+  it("reads every shared path vector the same way (test/fixtures/outbound_path_patterns.json)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const table = JSON.parse(readFileSync(new URL("./fixtures/outbound_path_patterns.json", import.meta.url), "utf8")) as {
+      vectors: Array<[string, string]>;
+    };
+    expect(table.vectors.length).toBeGreaterThan(10);
+    for (const [path, expected] of table.vectors) expect([path, pathPattern(path)]).toEqual([path, expected]);
+  });
+});
