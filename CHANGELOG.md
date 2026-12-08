@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- `package.json` declares the module's import side effect (it stamps the app's Supabase calls from the
+  moment it is imported): a bundler no longer drops a bare `import "@ezlogs/server"`.
+
 ## 0.3.0
 
 - With the app's server key (`EZLOGS_SERVER_KEY`, the send-only `ezlsrv_` key on the app's Install tab),

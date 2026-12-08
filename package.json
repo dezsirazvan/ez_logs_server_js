@@ -1,6 +1,6 @@
 {
   "name": "@ezlogs/server",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Joins what your app's server code does to the click that asked for it, in EZLogs; with the app's server key, also reports its calls to other services and its webhooks' and schedules' steps.",
   "type": "module",
   "exports": {
@@ -40,6 +40,6 @@
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/dezsirazvan/ez_logs_server_js.git" },
   "homepage": "https://ezlogs.io",
-  "sideEffects": false,
+  "sideEffects": true,
   "publishConfig": { "access": "public" }
 }
